@@ -55,12 +55,11 @@ class TravelAgent:
 
         self.messages.append(Message(role="user", content=user_input))
         turns = 0
-
+        seen_calls: set[tuple[str, str]] = set()
         while turns < self.max_turns:
             turns += 1
             payload = [m.to_dict() for m in self.messages]
             reply = self.client.chat(payload, tools=get_tool_schemas())
-
             content = getattr(reply, "content", None)
             calls = [
                 _normalise_tool_call(tc)
@@ -77,7 +76,15 @@ class TravelAgent:
             for call in calls:
                 name = call["function"].get("name", "")
                 arguments = call["function"].get("arguments", "{}")
-                result = call_tool(name, arguments)
+                signature = (name, json.dumps(arguments, sort_keys=True, ensure_ascii=False))  # pyright: ignore[reportUnusedVariable]
+                
+                if signature in seen_calls:
+                    # 不再执行工具，直接把“重复调用”作为 tool 结果回传
+                    result = {"error": "Repeated identical tool call; stop and reason with existing data."}
+                else:
+                    seen_calls.add(signature)
+                    result = call_tool(name, arguments)
+                # result = call_tool(name, arguments)
                 self.messages.append(
                     Message(
                         role="tool",
