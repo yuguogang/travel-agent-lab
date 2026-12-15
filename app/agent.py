@@ -1,0 +1,100 @@
+"""Single- and multi-turn agent loop with tool calling."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Optional
+
+from config import settings
+
+from .llm import LLMClient
+from .schemas import AgentResult, Message
+from .tools import call_tool, get_tool_schemas
+
+DEFAULT_SYSTEM_PROMPT = (
+    "You are a helpful travel planning assistant. "
+    "Use the available tools when they help produce a concrete, accurate plan. "
+    "Keep answers practical and concise."
+)
+
+
+def _normalise_tool_call(tool_call: Any) -> dict:
+    """Convert an SDK tool_call object (or dict) into the OpenAI dict format."""
+
+    if isinstance(tool_call, dict):
+        return tool_call
+    return {
+        "id": getattr(tool_call, "id", ""),
+        "type": "function",
+        "function": {
+            "name": getattr(tool_call.function, "name", ""),
+            "arguments": getattr(tool_call.function, "arguments", "{}"),
+        },
+    }
+
+
+class TravelAgent:
+    """An agent that keeps conversation state across turns."""
+
+    def __init__(
+        self,
+        client: Optional[LLMClient] = None,
+        system_prompt: str = DEFAULT_SYSTEM_PROMPT,
+        max_turns: Optional[int] = None,
+    ) -> None:
+        self.client = client or LLMClient()
+        self.system_prompt = system_prompt
+        self.max_turns = settings.max_turns if max_turns is None else max_turns
+        self.messages: list[Message] = [Message(role="system", content=system_prompt)]
+
+    def reset(self) -> None:
+        self.messages = [Message(role="system", content=self.system_prompt)]
+
+    def run(self, user_input: str) -> AgentResult:
+        """Append a user message and loop until the model answers without tools."""
+
+        self.messages.append(Message(role="user", content=user_input))
+        turns = 0
+
+        while turns < self.max_turns:
+            turns += 1
+            payload = [m.to_dict() for m in self.messages]
+            reply = self.client.chat(payload, tools=get_tool_schemas())
+
+            content = getattr(reply, "content", None)
+            calls = [
+                _normalise_tool_call(tc)
+                for tc in (getattr(reply, "tool_calls", None) or [])
+            ]
+
+            self.messages.append(
+                Message(role="assistant", content=content, tool_calls=calls)
+            )
+
+            if not calls:
+                return AgentResult(answer=content or "", messages=self.messages, turns=turns)
+
+            for call in calls:
+                name = call["function"].get("name", "")
+                arguments = call["function"].get("arguments", "{}")
+                result = call_tool(name, arguments)
+                self.messages.append(
+                    Message(
+                        role="tool",
+                        name=name,
+                        tool_call_id=call.get("id", ""),
+                        content=json.dumps(result, ensure_ascii=False),
+                    )
+                )
+
+        return AgentResult(
+            answer="Reached the maximum number of turns without a final answer.",
+            messages=self.messages,
+            turns=turns,
+        )
+
+    def run_once(self, user_input: str) -> AgentResult:
+        """Run a single question on top of a fresh conversation."""
+
+        self.reset()
+        return self.run(user_input)
