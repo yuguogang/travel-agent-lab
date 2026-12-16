@@ -33,22 +33,32 @@ def call_tool(name: str, arguments: Any) -> Any:
     """Execute a registered tool. `arguments` may be a dict or JSON string."""
 
     spec = REGISTRY.get(name)
-    if spec is None:
-        return {"error": f"Unknown tool: {name}"}
-
-    if isinstance(arguments, str):
-        try:
-            arguments = json.loads(arguments or "{}")
-        except json.JSONDecodeError as exc:
-            return {"error": f"Invalid JSON arguments: {exc}"}
-
-    if not isinstance(arguments, dict):
-        return {"error": "Arguments must be a JSON object"}
+    if not spec:
+        return {"ok": False, "error": f"Unknown tool: {name}"}
+    # if spec is None:
+    #     return {"error": f"Unknown tool: {name}"}
 
     try:
-        return spec.func(**arguments)
-    except Exception as exc:  # noqa: BLE001 - surface tool errors to the model
-        return {"error": f"Tool '{name}' failed: {exc}"}
+        args = json.loads(arguments) if isinstance(arguments, str) else arguments
+    except json.JSONDecodeError as exc:
+        return {"ok": False, "error": f"Invalid JSON arguments: {exc}"}
+    # if isinstance(arguments, str):
+    #     try:
+    #         arguments = json.loads(arguments or "{}")
+    #     except json.JSONDecodeError as exc:
+    #         return {"error": f"Invalid JSON arguments: {exc}"}
+
+    # if not isinstance(args, dict):
+    #     return {"error": "Arguments must be a JSON object"}
+    try:
+        data = spec.func(**args)
+        return {"ok": True, "data": data}
+    except Exception as exc:
+        return {"ok": False, "error": f"Tool '{name}' failed: {exc}"}
+    # try:
+    #     return spec.func(**args)
+    # except Exception as exc:  # noqa: BLE001 - surface tool errors to the model
+    #     return {"ok": False, "error": f"Tool '{name}' failed: {exc}"}
 
 
 # ---------------------------------------------------------------------------

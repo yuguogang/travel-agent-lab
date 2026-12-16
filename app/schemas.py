@@ -58,3 +58,4 @@ class AgentResult:
     answer: str
     messages: list[Message] = field(default_factory=list)
     turns: int = 0
+    tool_calls_count: int = 0

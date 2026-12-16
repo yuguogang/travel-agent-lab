@@ -21,7 +21,7 @@ def test_tools_registered():
 
 def test_call_tool_with_json_string():
     result = call_tool("estimate_budget", '{"days": 3, "travellers": 2, "daily_budget": 100}')
-    assert result["total"] == 600
+    assert result["data"]["total"]  == 600
 
 
 def test_unknown_tool_returns_error():
@@ -56,10 +56,48 @@ class _FakeClient:
             )
         return SimpleNamespace(content="Tokyo is sunny.", tool_calls=None)
 
+class ScriptedFakeClient:
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls = 0
 
+    def chat(self, messages, tools=None):
+        reply = self.replies[self.calls]
+        self.calls += 1
+        return reply
+
+def _tool_call(call_id, city):
+    return SimpleNamespace(
+        id=call_id,
+        type="function",
+        function=SimpleNamespace(
+            name="get_weather",
+            arguments=json.dumps({"city": city}, ensure_ascii=False),
+        ),
+    )
+  
 def test_agent_tool_loop():
     agent = TravelAgent(client=_FakeClient(), max_turns=3)
     result = agent.run("Weather in Tokyo?")
     assert result.answer == "Tokyo is sunny."
     assert result.turns == 2
+    assert result.tool_calls_count == 1
     assert any(m.role == "tool" for m in result.messages)
+
+def test_repeated_tool_call_is_blocked():
+    fake = ScriptedFakeClient([
+        # 第 1 轮：正常工具调用
+        SimpleNamespace(content=None, tool_calls=[_tool_call("call_1", "Tokyo")]),
+        # 第 2 轮：完全相同的工具调用，应被熔断
+        SimpleNamespace(content=None, tool_calls=[_tool_call("call_2", "Tokyo")]),
+        # 第 3 轮：最终回答
+        SimpleNamespace(content="Tokyo is sunny today.", tool_calls=None),
+    ])  
+    agent = TravelAgent(client=fake, max_turns=4)
+    result = agent.run_once("weather in Tokyo?")
+
+    assert result.tool_calls_count == 1
+    tool_msgs = [m for m in result.messages if m.role == "tool"]
+    assert len(tool_msgs) == 2
+    assert "Repeated identical tool call" in tool_msgs[1].content
+    assert result.turns == 3
