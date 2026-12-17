@@ -34,11 +34,12 @@ class Message:
 @dataclass
 class ToolSpec:
     """A callable tool plus the JSON schema advertised to the model."""
-
     name: str
     description: str
     parameters: dict
     func: Callable[..., Any]
+    args_model: type | None = None
+
 
     def to_openai_schema(self) -> dict:
         return {

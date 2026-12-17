@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from sre_parse import ASSERT_NOT
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +14,12 @@ from app.agent import TravelAgent  # noqa: E402
 from app.schemas import Message  # noqa: E402
 from app.tools import call_tool, get_tool_schemas  # noqa: E402
 
+def test_system_prompt_layers():
+    from app.prompts import TRAVEL_ROLE_PROMPT, build_system_prompt
+    p = build_system_prompt(TRAVEL_ROLE_PROMPT, context="User likes desert.")
+    assert "Operating Rules" in p
+    assert "travel planning assistant" in p
+    assert "reference data only" in p
 
 def test_tools_registered():
     names = {schema["function"]["name"] for schema in get_tool_schemas()}
@@ -101,3 +108,21 @@ def test_repeated_tool_call_is_blocked():
     assert len(tool_msgs) == 2
     assert "Repeated identical tool call" in tool_msgs[1].content
     assert result.turns == 3
+
+def test_auto_schema_required_fields():
+    schemas = get_tool_schemas()
+    weather = next(t for t in schemas if t["function"]["name"] == "get_weather")
+    props = weather["function"]["parameters"]["properties"]
+    assert "city" in props
+    assert "date" in props
+    assert "city" in weather["function"]["parameters"].get("required", [])
+    assert "date" not in weather["function"]["parameters"].get("required", [])
+
+def test_invalid_tool_arguments_return_error():
+    result = call_tool("get_weather", '{"date": "not-an-int"}')
+    assert result["ok"] is False
+    assert "error" in result
+
+def test_missing_required_argument():
+    result = call_tool("get_weather", "{}")
+    assert result["ok"] is False

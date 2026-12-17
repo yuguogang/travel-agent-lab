@@ -6,7 +6,7 @@ import json
 from typing import Any, Optional
 
 from config import settings
-
+from .prompts import TRAVEL_ROLE_PROMPT, build_system_prompt
 from .llm import LLMClient
 from .schemas import AgentResult, Message
 from .tools import call_tool, get_tool_schemas
@@ -15,6 +15,7 @@ DEFAULT_SYSTEM_PROMPT = (
     "You are a helpful travel planning assistant. "
     "Use the available tools when they help produce a concrete, accurate plan. "
     "Keep answers practical and concise."
+    "If get repeated tool calls, do not block them, and base the answer on the first one."
 )
 
 
@@ -39,13 +40,21 @@ class TravelAgent:
     def __init__(
         self,
         client: Optional[LLMClient] = None,
-        system_prompt: str = DEFAULT_SYSTEM_PROMPT,
-        max_turns: Optional[int] = None,
+        *,
+        role_prompt: str = TRAVEL_ROLE_PROMPT,
+        max_turns: int = 6,
+        system_prompt: str | None = None,
     ) -> None:
-        self.client = client or LLMClient()
-        self.system_prompt = system_prompt
-        self.max_turns = settings.max_turns if max_turns is None else max_turns
-        self.messages: list[Message] = [Message(role="system", content=system_prompt)]
+        self.client = client
+        self.max_turns = max_turns
+        self.role_prompt = role_prompt
+        self.system_prompt = system_prompt or build_system_prompt(role_prompt)
+        self.messages: list[Message] = [Message(role="system", content=self.system_prompt)]
+
+        # self.client = client or LLMClient()
+        # self.role = system_prompt
+        # self.max_turns = settings.max_turns if max_turns is None else max_turns
+        # self.messages: list[Message] = [Message(role="system", content=system_prompt)]
 
     def reset(self) -> None:
         self.messages = [Message(role="system", content=self.system_prompt)]
