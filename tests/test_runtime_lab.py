@@ -18,6 +18,8 @@ def _tool_call(name: str, **arguments) -> dict:
 def test_get_weather():
     rt = AgentRuntime(tools={"get_weather": get_weather})
     result = rt.execute_tool(_tool_call("get_weather", city="Tokyo"))
+    assert result["ok"] is True
+    assert result["error"] is None
     assert result["result"]["forecast"] == "Sunny, 12-19°C"
 
 def test_search_places():
@@ -33,6 +35,7 @@ def test_unregistered_tool_does_not_all_others():
         return {"city": city}
     rt = AgentRuntime(tools={"search_places": search_places_spy})
     result = rt.execute_tool(_tool_call("get_weather", city="Tokyo"))
+    assert calls == []
     assert result["ok"] is False
     assert result["error"] == "Tool not registered"
 
@@ -59,13 +62,14 @@ def test_get_weather_invalid_json():
 
 def test_get_weather_invalid_json_array():
     rt = AgentRuntime(tools={"get_weather": get_weather})
-    result = rt.execute_tool(_raw_tool_call("get_weather", "{\"city\": }"))
-def test_arguments_must_be_json_object():
-    rt = AgentRuntime(tools={"get_weather": get_weather})
-    for raw in ('["Tokyo"]', '"Tokyo"', "123"):
-        result = rt.execute_tool(_raw_tool_call("get_weather", raw))
-        assert result["ok"] is False
-        assert result["error"]
+
+    result = rt.execute_tool(
+        _raw_tool_call("get_weather", '["Tokyo"]')
+    )
+
+    assert result["ok"] is False
+    assert result["result"] is None
+    assert "JSON object" in result["error"]
 
 def test_tool_exception_is_captured():
     def boom(city: str):
@@ -89,7 +93,7 @@ def test_result_keeps_tool_call_id_and_name():
     assert result["tool_call_id"] == "call_xyz"
     assert result["name"] == "get_weather"
 
-def test_result_keeps_tool_call_id_and_name():
+def test_result_keeps_tool_call_id_and_name_with_error():
     def boom(city: str):
         raise RuntimeError("boom")
     rt = AgentRuntime(tools={"get_weather": boom})
@@ -101,3 +105,18 @@ def test_result_keeps_tool_call_id_and_name():
     result = rt.execute_tool(call)
     assert result["tool_call_id"] == "call_xyz"
     assert result["name"] == "get_weather"
+
+def test_argument_is_none():
+    rt = AgentRuntime(tools={"get_weather": get_weather})
+    call = {
+        "id": "call_xyz",
+        "type": "function",
+        "function": {"name": "get_weather", "arguments": {
+            "city": "Tokyo",
+            "unknown_field": "hello"
+        },},
+    }
+    result = rt.execute_tool(call)
+    assert result["tool_call_id"] == "call_xyz"
+    assert result["name"] == "get_weather"
+    assert result["error"] =='tool_call.function.arguments must be a JSON string'

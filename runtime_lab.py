@@ -23,79 +23,105 @@ def search_places( city: str, interest: str = "") -> dict:
             return {"city": city, "interest": interest, "places": places}
         else:
             return {"city": city, "places": places}
-        
-class AgentRuntime:
-    tools: dict[str, Callable[..., Any]] 
-    def __init__(self, tools: dict[str, Callable[..., Any]]={}):
-        self.tools = tools
-            
-        
-
-    def execute_tool(self, tool_call: dict) -> dict:
-        """
-        接收 LLM 返回的 Tool Call，验证并执行，
-        返回统一格式的结果。
-        tool call: 
-        {
-        "id": "call_1",
-        "type": "function",
-        "function": {
+def _error(call_id: str, name: str, message: str) -> dict:
+        return {
+            "tool_call_id": call_id,
             "name": name,
-            "arguments": json.dumps(arguments),
-        }
-        ###
-        result: 
-            {
-            "tool_call_id": "call_001",
-            "name": "search_places",
-            "ok": True,
-            "result": {
-                "city": "Tokyo",
-                "places": ["Shibuya Crossing"]
-            },
-            "error": None
-        }
-        """
-        id = tool_call["id"]
-        tool_name = tool_call["function"]["name"]
-        tool = self.tools.get(tool_name)
-        if tool is None:
-            return {
-            "tool_call_id": id,
-            "name": tool_name,
             "ok": False,
             "result": None,
-            "error": "Tool not registered",
-        }
+            "error": message,
+        }        
+class AgentRuntime:
+    tools: dict[str, Callable[..., Any]] 
+    def __init__(self, tools: dict[str, Callable[..., Any]]|None=None):
+        self.tools = tools if tools is not None else {}
+            
+
+    def execute_tool(self, tool_call: dict) -> dict:
+        if not isinstance(tool_call, dict):
+            return _error("", "", "tool_call must be a dict")
+
+        call_id = tool_call.get("id")
+        if not isinstance(call_id, str) or not call_id:
+            return _error("", "", "tool_call.id must be a non-empty string")
+
+        function = tool_call.get("function")
+        if not isinstance(function, dict):
+            return _error(call_id, "", "tool_call.function must be a dict")
+
+        tool_name = function.get("name")
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            return _error(call_id, "", "tool_call.function.name must be a non-empty string")
+
+        raw_args = function.get("arguments")
+        if not isinstance(raw_args, str):
+            return _error(call_id, tool_name, "tool_call.function.arguments must be a JSON string")
 
         try:
-            arguments = json.loads(tool_call["function"]["arguments"])
-            if not isinstance(arguments, dict):
-                return {"tool_call_id": id, "name": tool_name, "ok": False,
-                        "result": None, "error": "arguments must be a JSON object"}
-        except json.JSONDecodeError as e:
-            return {"tool_call_id": id,
-             "name": tool_name, 
-             "ok": False, 
-             "result": None, 
-             "error": f"Invalid JSON arguments for tool: {tool_name}"}
+            arguments = json.loads(raw_args)
+        except json.JSONDecodeError:
+            return _error(call_id, tool_name, f"Invalid JSON arguments for tool: {tool_name}")
 
-        print(f"Registered tool: {tool_name}, arguments is valid: {arguments}\n")
+        if not isinstance(arguments, dict):
+            return _error(call_id, tool_name, "arguments must be a JSON object")
+
+        tool = self.tools.get(tool_name)
+        if tool is None:
+            return _error(call_id, tool_name, "Tool not registered")
 
         try:
             data = tool(**arguments)
-        except Exception as e:
-            return {"tool_call_id": id,
-             "name": tool_name, 
-             "ok": False, 
-             "result": None, 
-             "error": str(e)}
+        except Exception as exc:
+            return _error(call_id, tool_name, str(exc))
+
+        return {
+            "tool_call_id": call_id,
+            "name": tool_name,
+            "ok": True,
+            "result": data,
+            "error": None,
+        }
+    # def execute_tool(self, tool_call: dict) -> dict:
+    #     id = tool_call["id"]
+    #     tool_name = tool_call["function"]["name"]
+    #     tool = self.tools.get(tool_name)
+    #     if tool is None:
+    #         return {
+    #         "tool_call_id": id,
+    #         "name": tool_name,
+    #         "ok": False,
+    #         "result": None,
+    #         "error": "Tool not registered",
+    #     }
+
+    #     try:
+    #         arguments = json.loads(tool_call["function"]["arguments"])
+    #         if not isinstance(arguments, dict):
+    #             return {"tool_call_id": id, "name": tool_name, "ok": False,
+    #                     "result": None, "error": "arguments must be a JSON object"}
+    #     except json.JSONDecodeError as e:
+    #         return {"tool_call_id": id,
+    #          "name": tool_name, 
+    #          "ok": False, 
+    #          "result": None, 
+    #          "error": f"Invalid JSON arguments for tool: {tool_name}"}
+
+    #     print(f"Registered tool: {tool_name}, arguments is valid: {arguments}\n")
+
+    #     try:
+    #         data = tool(**arguments)
+    #     except Exception as e:
+    #         return {"tool_call_id": id,
+    #          "name": tool_name, 
+    #          "ok": False, 
+    #          "result": None, 
+    #          "error": str(e)}
         
-        return {"tool_call_id": id, 
-            "name": tool_name, 
-            "ok": True, 
-            "result": data, 
-            "error": None}
+    #     return {"tool_call_id": id, 
+    #         "name": tool_name, 
+    #         "ok": True, 
+    #         "result": data, 
+    #         "error": None}
 
 def main() -> None:
     runtime = AgentRuntime(tools={"search_places": search_places, "get_weather": get_weather})
