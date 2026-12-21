@@ -105,8 +105,9 @@ def test_result_keeps_tool_call_id_and_name_with_error():
     result = rt.execute_tool(call)
     assert result["tool_call_id"] == "call_xyz"
     assert result["name"] == "get_weather"
+    assert "boom" in result["error"]
 
-def test_argument_is_none():
+def test_arguments_must_be_json_string():
     rt = AgentRuntime(tools={"get_weather": get_weather})
     call = {
         "id": "call_xyz",
@@ -120,3 +121,17 @@ def test_argument_is_none():
     assert result["tool_call_id"] == "call_xyz"
     assert result["name"] == "get_weather"
     assert result["error"] =='tool_call.function.arguments must be a JSON string'
+
+def test_tool_argument_signature_mismatch():
+    rt = AgentRuntime(tools={"get_weather": get_weather})
+
+    result = rt.execute_tool(
+        _tool_call(
+            "get_weather",
+            city="Tokyo",
+            country="Japan"
+        )
+    )
+    assert result["ok"] is False
+    assert result["result"] is None
+    assert "unexpected keyword argument" in result["error"]

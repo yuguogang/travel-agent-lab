@@ -1,5 +1,6 @@
 from typing import Callable, Any
 import json
+import inspect
 _WEATHER = {
     "tokyo": "Sunny, 12-19°C",
     "kyoto": "Cloudy, 8-15°C",
@@ -68,6 +69,12 @@ class AgentRuntime:
         tool = self.tools.get(tool_name)
         if tool is None:
             return _error(call_id, tool_name, "Tool not registered")
+
+        sig = inspect.signature(tool)
+        try:
+            sig.bind(**arguments)
+        except TypeError as exc:
+            return _error(call_id, tool_name, str(exc))
 
         try:
             data = tool(**arguments)
